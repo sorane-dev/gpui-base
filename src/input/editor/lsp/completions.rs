@@ -274,6 +274,40 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(provider) = self.extras.lsp.completion_provider.clone() else {
+            self.clear_inline_completion(cx);
+            return;
+        };
+        let debounce = provider.inline_completion_debounce();
+        self.schedule_inline_completion_with(
+            debounce,
+            InlineCompletionTriggerKind::Automatic,
+            window,
+            cx,
+        );
+    }
+
+    /// Trigger an inline completion request immediately (e.g. via keyboard shortcut).
+    pub fn trigger_inline_completion(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.schedule_inline_completion_with(
+            Duration::ZERO,
+            InlineCompletionTriggerKind::Invoked,
+            window,
+            cx,
+        );
+    }
+
+    fn schedule_inline_completion_with(
+        &mut self,
+        debounce: Duration,
+        trigger_kind: InlineCompletionTriggerKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Clear any existing inline completion on text change
         self.clear_inline_completion(cx);
 
@@ -283,12 +317,13 @@ impl InputBaseState<EditorMode> {
 
         let offset = self.cursor();
         let text = self.text.clone();
-        let debounce = provider.inline_completion_debounce();
         let background_executor = cx.background_executor().clone();
 
         self.extras.inline_completion.task = cx.spawn_in(window, async move |editor, cx| {
-            // Debounce: wait before fetching to avoid unnecessary requests while typing
-            background_executor.timer(debounce).await;
+            if !debounce.is_zero() {
+                // Debounce: wait before fetching to avoid unnecessary requests while typing
+                background_executor.timer(debounce).await;
+            }
 
             // Now fetch the inline completion after the debounce period
             let task = editor.update_in(cx, |editor, window, cx| {
@@ -303,7 +338,7 @@ impl InputBaseState<EditorMode> {
                 }
 
                 let trigger = InlineCompletionContext {
-                    trigger_kind: InlineCompletionTriggerKind::Automatic,
+                    trigger_kind,
                     selected_completion_info: None,
                 };
 
@@ -342,19 +377,19 @@ impl InputBaseState<EditorMode> {
 
     /// Check if an inline completion suggestion is currently displayed.
     #[inline]
-    pub(crate) fn has_inline_completion(&self) -> bool {
+    pub fn has_inline_completion(&self) -> bool {
         self.extras.inline_completion.item.is_some()
     }
 
     /// Clear the inline completion suggestion.
-    pub(crate) fn clear_inline_completion(&mut self, cx: &mut Context<Self>) {
+    pub fn clear_inline_completion(&mut self, cx: &mut Context<Self>) {
         self.extras.inline_completion = InlineCompletion::default();
         cx.notify();
     }
 
     /// Accept the inline completion, inserting it at the cursor position.
     /// Returns true if a completion was accepted, false if there was none.
-    pub(crate) fn accept_inline_completion(
+    pub fn accept_inline_completion(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
